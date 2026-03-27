@@ -81,7 +81,7 @@ export default function Dashboard() {
     // Setup polling
     const interval = setInterval(() => {
       fetchData()
-    }, 1000)
+    }, 5000)
 
     return () => clearInterval(interval)
   }, [])

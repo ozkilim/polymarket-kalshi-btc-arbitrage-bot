@@ -6,15 +6,16 @@ from get_current_markets import get_current_market_urls
 
 # Configuration
 KALSHI_API_URL = "https://api.elections.kalshi.com/trade-api/v2/markets"
-BINANCE_PRICE_URL = "https://api.binance.com/api/v3/ticker/price"
-SYMBOL = "BTCUSDT"
 
-def get_binance_current_price():
+def get_btc_current_price():
+    """Get current BTC price using Kraken."""
     try:
-        response = requests.get(BINANCE_PRICE_URL, params={"symbol": SYMBOL})
+        response = requests.get("https://api.kraken.com/0/public/Ticker",
+                                params={"pair": "XBTUSD"}, timeout=5)
         response.raise_for_status()
         data = response.json()
-        return float(data["price"]), None
+        price = float(data["result"]["XXBTZUSD"]["c"][0])
+        return price, None
     except Exception as e:
         return None, str(e)
 
@@ -49,7 +50,7 @@ def fetch_kalshi_data_struct():
         event_ticker = kalshi_url.split("/")[-1].upper()
         
         # Fetch Current BTC Price
-        current_price, err = get_binance_current_price()
+        current_price, err = get_btc_current_price()
         
         # Fetch Kalshi Markets
         markets, err = get_kalshi_markets(event_ticker)
@@ -62,15 +63,20 @@ def fetch_kalshi_data_struct():
         # Parse strikes and sort
         market_data = []
         for m in markets:
-            strike = parse_strike(m.get('subtitle', ''))
+            strike = parse_strike(m.get('yes_sub_title', '') or m.get('subtitle', ''))
             if strike > 0:
+                # New Kalshi API returns dollar strings; convert to cents (int) for compatibility
+                yes_ask = round(float(m.get('yes_ask_dollars', 0)) * 100)
+                yes_bid = round(float(m.get('yes_bid_dollars', 0)) * 100)
+                no_ask = round(float(m.get('no_ask_dollars', 0)) * 100)
+                no_bid = round(float(m.get('no_bid_dollars', 0)) * 100)
                 market_data.append({
                     'strike': strike,
-                    'yes_bid': m.get('yes_bid', 0),
-                    'yes_ask': m.get('yes_ask', 0),
-                    'no_bid': m.get('no_bid', 0),
-                    'no_ask': m.get('no_ask', 0),
-                    'subtitle': m.get('subtitle')
+                    'yes_bid': yes_bid,
+                    'yes_ask': yes_ask,
+                    'no_bid': no_bid,
+                    'no_ask': no_ask,
+                    'subtitle': m.get('yes_sub_title', '') or m.get('subtitle', '')
                 })
                 
         # Sort by strike price

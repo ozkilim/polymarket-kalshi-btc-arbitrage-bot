@@ -6,9 +6,10 @@ from get_current_markets import get_current_market_urls
 
 # Configuration
 POLYMARKET_API_URL = "https://gamma-api.polymarket.com/events"
-BINANCE_PRICE_URL = "https://api.binance.com/api/v3/ticker/price"
-BINANCE_KLINES_URL = "https://api.binance.com/api/v3/klines"
-SYMBOL = "BTCUSDT"
+
+# Simple cache for BTC price to avoid rate limits
+_price_cache = {"price": None, "timestamp": 0}
+_CACHE_TTL = 10  # seconds
 
 CLOB_API_URL = "https://clob.polymarket.com/book"
 
@@ -78,37 +79,39 @@ def get_polymarket_data(slug):
     except Exception as e:
         return None, str(e)
 
-def get_binance_current_price():
+def get_btc_current_price():
+    """Get current BTC price using Kraken (no API key, generous rate limit)."""
+    now = time.time()
+    if _price_cache["price"] is not None and (now - _price_cache["timestamp"]) < _CACHE_TTL:
+        return _price_cache["price"], None
     try:
-        response = requests.get(BINANCE_PRICE_URL, params={"symbol": SYMBOL})
+        response = requests.get("https://api.kraken.com/0/public/Ticker",
+                                params={"pair": "XBTUSD"}, timeout=5)
         response.raise_for_status()
         data = response.json()
-        return float(data["price"]), None
+        # Last trade price
+        price = float(data["result"]["XXBTZUSD"]["c"][0])
+        _price_cache["price"] = price
+        _price_cache["timestamp"] = now
+        return price, None
     except Exception as e:
+        if _price_cache["price"] is not None:
+            return _price_cache["price"], None
         return None, str(e)
 
-def get_binance_open_price(target_time_utc):
+def get_btc_open_price(target_time_utc):
+    """Get the BTC price at the start of the target hour using Kraken OHLC."""
     try:
-        # Timestamp in milliseconds
-        timestamp_ms = int(target_time_utc.timestamp() * 1000)
-        
-        # Fetch 1h kline for the specific timestamp
-        params = {
-            "symbol": SYMBOL,
-            "interval": "1h",
-            "startTime": timestamp_ms,
-            "limit": 1
-        }
-        response = requests.get(BINANCE_KLINES_URL, params=params)
+        since_ts = int(target_time_utc.timestamp())
+        response = requests.get("https://api.kraken.com/0/public/OHLC",
+                                params={"pair": "XBTUSD", "interval": 60, "since": since_ts},
+                                timeout=5)
         response.raise_for_status()
         data = response.json()
-        
-        if not data:
-            return None, "Candle not found yet"
-            
-        # Kline format: [Open time, Open, High, Low, Close, Volume, ...]
-        open_price = float(data[0][1])
-        return open_price, None
+        candles = data.get("result", {}).get("XXBTZUSD", [])
+        if candles:
+            return float(candles[0][1]), None  # [1] = open price
+        return None, "No candle data for this hour yet"
     except Exception as e:
         return None, str(e)
 
@@ -127,8 +130,8 @@ def fetch_polymarket_data_struct():
         
         # Fetch Data
         poly_prices, poly_err = get_polymarket_data(slug)
-        current_price, curr_err = get_binance_current_price()
-        price_to_beat, beat_err = get_binance_open_price(target_time_utc)
+        current_price, curr_err = get_btc_current_price()
+        price_to_beat, beat_err = get_btc_open_price(target_time_utc)
         
         if poly_err:
             return None, f"Polymarket Error: {poly_err}"
